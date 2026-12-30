@@ -1,0 +1,148 @@
+[versions]
+
+# Normal versions
+kotlin = "2.2.20"
+agp = "8.13.0"
+androidx-core = "1.17.0"
+
+# Rich versions
+strict-version = { strictly = "1.2.3" }
+prefer-version = { prefer = "3.0.0" }
+require-version = { require = "2.0.0" }
+rejected-version = {
+    require = "4.0.0",
+    reject = ["4.0.1", "4.0.2"]
+}
+
+# Existing version used by a valid reference
+androidx-lifecycle = "2.9.2"
+
+
+[libraries]
+
+# Valid version.ref
+appcompat = {
+    module = "androidx.appcompat:appcompat",
+    version.ref = "androidx-core"
+}
+
+# Valid direct version
+retrofit = {
+    module = "com.squareup.retrofit2:retrofit",
+    version = "2.11.0"
+}
+
+# Valid rich version
+strict-library = {
+    module = "com.example:strict-library",
+    version = { strictly = "1.2.3" }
+}
+
+prefer-library = {
+    module = "com.example:prefer-library",
+    version = { prefer = "3.0.0" }
+}
+
+require-library = {
+    module = "com.example:require-library",
+    version = { require = "2.0.0" }
+}
+
+rejected-library = {
+    module = "com.example:rejected-library",
+    version = {
+        require = "4.0.0",
+        reject = ["4.0.1", "4.0.2"]
+    }
+}
+
+# Valid version.ref
+lifecycle-viewmodel = {
+    module = "androidx.lifecycle:lifecycle-viewmodel",
+    version.ref = "androidx-lifecycle"
+}
+
+# Versionless library
+compose-runtime = {
+    module = "androidx.compose.runtime:runtime"
+}
+
+# ============================================================
+# EDGE CASE 1
+# ============================================================
+# Reference to a version that does NOT exist.
+
+missing-version-ref = {
+    module = "com.example:missing-version-ref",
+    version.ref = "does-not-exist"
+}
+
+# ============================================================
+# EDGE CASE 2
+# ============================================================
+# Invalid module: missing artifact.
+
+invalid-module = {
+    module = "com.example"
+}
+
+# ============================================================
+# EDGE CASE 3
+# ============================================================
+# Invalid module: more than one ':'.
+
+invalid-module-2 = {
+    module = "com.example:foo:bar"
+}
+
+
+[plugins]
+
+# Valid plugin
+android-application = {
+    id = "com.android.application",
+    version.ref = "agp"
+}
+
+# Versionless plugin
+versionless-plugin = {
+    id = "com.example.versionless"
+}
+
+# Direct version
+custom-plugin = {
+    id = "com.example.custom",
+    version = "1.2.3"
+}
+
+# Rich version
+strict-plugin = {
+    id = "com.example.strict",
+    version = { strictly = "1.0.0" }
+}
+
+
+[bundles]
+
+# Valid bundle
+androidx = [
+    "appcompat",
+    "lifecycle-viewmodel"
+]
+
+# Versionless libraries
+versionless = [
+    "compose-runtime"
+]
+
+# Bundle containing edge-case libraries
+edge-cases = [
+    "missing-version-ref",
+    "invalid-module",
+    "invalid-module-2"
+]
+
+
+[whatever]
+
+foo = "bar"

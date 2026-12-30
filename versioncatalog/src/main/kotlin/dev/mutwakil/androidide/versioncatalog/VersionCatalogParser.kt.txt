@@ -1,0 +1,757 @@
+package dev.mutwakil.androidide.versioncatalog
+
+import android.util.Log
+import net.vieiro.toml.TOMLParser
+import java.io.File
+
+class VersionCatalogParser {
+
+    companion object {
+        private const val TAG = "VersionCatalogParser"
+    }
+
+    fun parse(
+        file: File,
+    ): VersionCatalogParseResult {
+        Log.i(
+            TAG,
+            "Parsing file: ${file.absolutePath}"
+        )
+
+        if (!file.exists()) {
+            Log.e(
+                TAG,
+                "File not found: ${file.absolutePath}"
+            )
+
+            return VersionCatalogParseResult.Error(
+                VersionCatalogError.FileNotFound(file)
+            )
+        }
+
+        return try {
+            val content = file.readText()
+
+            Log.i(
+                TAG,
+                "TOML content length: ${content.length}"
+            )
+
+            val toml = TOMLParser.parseFromString(content)
+            val errors = toml.getErrors()
+
+            if (errors.isNotEmpty()) {
+                Log.e(
+                    TAG,
+                    "TOML errors: $errors"
+                )
+
+                return VersionCatalogParseResult.Error(
+                    VersionCatalogError.InvalidToml(
+                        message = errors.toString()
+                    )
+                )
+            }
+
+            val root = toml.getRoot()
+
+            Log.i(
+                TAG,
+                "Root TOML: $root"
+            )
+
+            val accessors =
+                VersionCatalogAccessorSet("libs")
+
+            val versions = parseVersions(
+                root = root,
+                accessors = accessors,
+            )
+
+            val libraries = parseLibraries(
+                root = root,
+                versions = versions,
+                accessors = accessors,
+            )
+
+            val plugins = parsePlugins(
+                root = root,
+                versions = versions,
+                accessors = accessors,
+            )
+
+            val bundles = parseBundles(
+                root = root,
+                accessors = accessors,
+            )
+
+            val collisions = buildList {
+                addAll(
+                    accessors.versions.getCollisions()
+                )
+
+                addAll(
+                    accessors.libraries.getCollisions()
+                )
+
+                addAll(
+                    accessors.plugins.getCollisions()
+                )
+
+                addAll(
+                    accessors.bundles.getCollisions()
+                )
+            }
+
+            if (collisions.isNotEmpty()) {
+                Log.w(
+                    TAG,
+                    "Accessor collisions: $collisions"
+                )
+            }
+
+            val catalog = VersionCatalogInfo(
+                catalogName = "libs",
+                versions = versions,
+                libraries = libraries,
+                plugins = plugins,
+                bundles = bundles,
+                accessorCollisions = collisions,
+            )
+
+            Log.i(
+                TAG,
+                "Catalog parsed: " +
+                    "versions=${versions.size}, " +
+                    "libraries=${libraries.size}, " +
+                    "plugins=${plugins.size}, " +
+                    "bundles=${bundles.size}, " +
+                    "collisions=${collisions.size}"
+            )
+
+            VersionCatalogParseResult.Success(catalog)
+        } catch (e: Exception) {
+            Log.e(
+                TAG,
+                "Failed to parse TOML",
+                e
+            )
+
+            VersionCatalogParseResult.Error(
+                VersionCatalogError.InvalidToml(
+                    message =
+                        e.message
+                            ?: "Failed to parse TOML",
+                    cause = e,
+                )
+            )
+        }
+    }
+
+    private fun parseVersions(
+        root: Map<*, *>,
+        accessors: VersionCatalogAccessorSet,
+    ): Map<String, CatalogVersion> {
+        val table =
+            root["versions"] as? Map<*, *>
+
+        if (table == null) {
+            Log.i(
+                TAG,
+                "No [versions] table found"
+            )
+
+            return emptyMap()
+        }
+
+        Log.i(
+            TAG,
+            "Parsing [versions]: ${table.size} entries"
+        )
+
+        val result =
+            LinkedHashMap<String, CatalogVersion>()
+
+        for ((key, value) in table) {
+            val alias =
+                key as? String
+                    ?: continue
+
+            Log.d(
+                TAG,
+                "Parsing version '$alias': " +
+                    "type=${value?.javaClass?.name}, " +
+                    "value=$value"
+            )
+
+            try {
+                val constraint =
+                    parseVersionConstraint(value)
+
+                val accessor =
+                    accessors.versions.register(alias)
+
+                result[alias] =
+                    CatalogVersion(
+                        alias = alias,
+                        constraint = constraint,
+                        accessor = accessor,
+                    )
+
+                Log.i(
+                    TAG,
+                    "Version '$alias' parsed successfully"
+                )
+            } catch (e: Exception) {
+                Log.e(
+                    TAG,
+                    "Failed to parse version '$alias'",
+                    e,
+                )
+            }
+        }
+
+        return result
+    }
+
+    private fun parseVersionConstraint(
+    value: Any,
+    alias: String,
+): CatalogVersionConstraint {
+    if (value is String) {
+        return CatalogVersionConstraint(
+            require = value,
+        )
+    }
+
+    if (value !is Map<*, *>) {
+        throw InvalidVersionException(
+            "Expected a string or table",
+        )
+    }
+
+    val require = value["require"] as? String
+    val strictly = value["strictly"] as? String
+    val prefer = value["prefer"] as? String
+
+    val reject = when (val raw = value["reject"]) {
+        null -> emptyList()
+
+        is List<*> ->
+            raw.mapIndexed { index, item ->
+                item as? String
+                    ?: throw InvalidVersionException(
+                        "reject[$index] must be a string",
+                    )
+            }
+
+        else ->
+            throw InvalidVersionException(
+                "reject must be an array of strings",
+            )
+    }
+
+    val rejectAll = when (val raw = value["rejectAll"]) {
+        null -> false
+
+        is Boolean -> raw
+
+        else ->
+            throw InvalidVersionException(
+                "rejectAll must be a boolean",
+            )
+    }
+
+    if (
+        require == null &&
+        strictly == null &&
+        prefer == null &&
+        reject.isEmpty() &&
+        !rejectAll
+    ) {
+        throw InvalidVersionException(
+            "Version constraint is empty",
+        )
+    }
+
+    return CatalogVersionConstraint(
+        require = require,
+        strictly = strictly,
+        prefer = prefer,
+        reject = reject,
+        rejectAll = rejectAll,
+    )
+}
+
+    private fun parseRejectVersions(
+        value: Any?,
+    ): List<String> {
+        if (value == null) {
+            return emptyList()
+        }
+
+        if (value is String) {
+            return listOf(value)
+        }
+
+        val list =
+            value as? List<*>
+                ?: throw IllegalArgumentException(
+                    "Expected String or List for 'reject'"
+                )
+
+        return list.map {
+            it as? String
+                ?: throw IllegalArgumentException(
+                    "Reject list contains non-string value"
+                )
+        }
+    }
+
+    private fun parseLibraries(
+        root: Map<*, *>,
+        versions: Map<String, CatalogVersion>,
+        accessors: VersionCatalogAccessorSet,
+    ): Map<String, CatalogLibrary> {
+        val table =
+            root["libraries"] as? Map<*, *>
+
+        if (table == null) {
+            Log.i(
+                TAG,
+                "No [libraries] table found"
+            )
+
+            return emptyMap()
+        }
+
+        Log.i(
+            TAG,
+            "Parsing [libraries]: ${table.size} entries"
+        )
+
+        val result =
+            LinkedHashMap<String, CatalogLibrary>()
+
+        for ((key, value) in table) {
+            val alias =
+                key as? String
+                    ?: continue
+
+            Log.d(
+                TAG,
+                "Parsing library '$alias': " +
+                    "type=${value?.javaClass?.name}, " +
+                    "value=$value"
+            )
+
+            try {
+                val library =
+                    parseLibrary(
+                        alias = alias,
+                        value = value,
+                        versions = versions,
+                        accessors = accessors,
+                    )
+
+                result[alias] = library
+
+                Log.i(
+                    TAG,
+                    "Library '$alias' parsed successfully"
+                )
+            } catch (e: Exception) {
+                Log.e(
+                    TAG,
+                    "Failed to parse library '$alias'",
+                    e,
+                )
+            }
+        }
+
+        return result
+    }
+
+    private fun parseLibrary(
+        alias: String,
+        value: Any?,
+        versions: Map<String, CatalogVersion>,
+        accessors: VersionCatalogAccessorSet,
+    ): CatalogLibrary {
+        if (value is String) {
+            Log.d(
+                TAG,
+                "Library '$alias' uses String notation"
+            )
+
+            val parts =
+                value.split(":")
+
+            if (parts.size != 3) {
+                throw IllegalArgumentException(
+                    "Expected group:artifact:version"
+                )
+            }
+
+            val group = parts[0]
+            val artifact = parts[1]
+            val version = parts[2]
+
+            return CatalogLibrary(
+                alias = alias,
+                group = group,
+                artifact = artifact,
+                version =
+                    CatalogVersionSpec.Direct(
+                        constraint =
+                            CatalogVersionConstraint(
+                                require = version,
+                            ),
+                    ),
+                accessor =
+                    accessors.libraries.register(alias),
+            )
+        }
+
+        val map =
+            value as? Map<*, *>
+                ?: throw IllegalArgumentException(
+                    "Expected String or Map but got " +
+                        "${value?.javaClass?.name}"
+                )
+
+        val module =
+            map["module"] as? String
+
+        val group: String
+        val artifact: String
+
+        if (module != null) {
+            val parts =
+                module.split(":")
+
+            if (parts.size != 2) {
+                throw IllegalArgumentException(
+                    "Invalid module '$module', " +
+                        "expected group:artifact"
+                )
+            }
+
+            group = parts[0]
+            artifact = parts[1]
+        } else {
+            group =
+                map["group"] as? String
+                    ?: throw IllegalArgumentException(
+                        "Missing 'group'"
+                    )
+
+            artifact =
+                map["name"] as? String
+                    ?: throw IllegalArgumentException(
+                        "Missing 'name'"
+                    )
+        }
+
+        val version =
+            parseVersionSpec(
+                table = map,
+                versions = versions,
+            )
+
+        return CatalogLibrary(
+            alias = alias,
+            group = group,
+            artifact = artifact,
+            version = version,
+            accessor =
+                accessors.libraries.register(alias),
+        )
+    }
+
+    private fun parsePlugins(
+        root: Map<*, *>,
+        versions: Map<String, CatalogVersion>,
+        accessors: VersionCatalogAccessorSet,
+    ): Map<String, CatalogPlugin> {
+        val table =
+            root["plugins"] as? Map<*, *>
+
+        if (table == null) {
+            Log.i(
+                TAG,
+                "No [plugins] table found"
+            )
+
+            return emptyMap()
+        }
+
+        Log.i(
+            TAG,
+            "Parsing [plugins]: ${table.size} entries"
+        )
+
+        val result =
+            LinkedHashMap<String, CatalogPlugin>()
+
+        for ((key, value) in table) {
+            val alias =
+                key as? String
+                    ?: continue
+
+            Log.d(
+                TAG,
+                "Parsing plugin '$alias': " +
+                    "type=${value?.javaClass?.name}, " +
+                    "value=$value"
+            )
+
+            try {
+                val plugin =
+                    parsePlugin(
+                        alias = alias,
+                        value = value,
+                        versions = versions,
+                        accessors = accessors,
+                    )
+
+                result[alias] = plugin
+
+                Log.i(
+                    TAG,
+                    "Plugin '$alias' parsed successfully"
+                )
+            } catch (e: Exception) {
+                Log.e(
+                    TAG,
+                    "Failed to parse plugin '$alias'",
+                    e,
+                )
+            }
+        }
+
+        return result
+    }
+
+    private fun parsePlugin(
+        alias: String,
+        value: Any?,
+        versions: Map<String, CatalogVersion>,
+        accessors: VersionCatalogAccessorSet,
+    ): CatalogPlugin {
+        val map =
+            value as? Map<*, *>
+                ?: throw IllegalArgumentException(
+                    "Expected Map but got " +
+                        "${value?.javaClass?.name}"
+                )
+
+        val id =
+            map["id"] as? String
+                ?: throw IllegalArgumentException(
+                    "Missing 'id'"
+                )
+
+        val version =
+            parseVersionSpec(
+                table = map,
+                versions = versions,
+            )
+
+        return CatalogPlugin(
+            alias = alias,
+            id = id,
+            version = version,
+            accessor =
+                accessors.plugins.register(alias),
+        )
+    }
+
+    private fun parseVersionSpec(
+        table: Map<*, *>,
+        versions: Map<String, CatalogVersion>,
+    ): CatalogVersionSpec? {
+        val versionValue =
+            table["version"]
+
+        if (versionValue != null) {
+            return when (versionValue) {
+                is String -> {
+                    Log.d(
+                        TAG,
+                        "Direct version: $versionValue"
+                    )
+
+                    CatalogVersionSpec.Direct(
+                        constraint =
+                            CatalogVersionConstraint(
+                                require = versionValue,
+                            ),
+                    )
+                }
+
+                is Map<*, *> -> {
+                    parseVersionMap(
+                        versionMap = versionValue,
+                        versions = versions,
+                    )
+                }
+
+                else -> {
+                    throw IllegalArgumentException(
+                        "Expected String or Map for 'version', " +
+                            "got ${versionValue.javaClass.name}"
+                    )
+                }
+            }
+        }
+
+        val versionRef =
+            table["version.ref"]
+
+        if (versionRef != null) {
+            val ref =
+                versionRef as? String
+                    ?: throw IllegalArgumentException(
+                        "Expected String for 'version.ref'"
+                    )
+
+            val version =
+                versions[ref]
+
+            if (version == null) {
+                Log.w(
+                    TAG,
+                    "Version reference '$ref' does not exist"
+                )
+            }
+
+            Log.d(
+                TAG,
+                "Version reference: ref=$ref, " +
+                    "resolved=${version?.constraint}"
+            )
+
+            return CatalogVersionSpec.Reference(
+                alias = ref,
+                constraint = version?.constraint,
+            )
+        }
+
+        return null
+    }
+
+    private fun parseVersionMap(
+        versionMap: Map<*, *>,
+        versions: Map<String, CatalogVersion>,
+    ): CatalogVersionSpec {
+        val ref =
+            versionMap["ref"] as? String
+
+        if (ref != null) {
+            if (versionMap.size != 1) {
+                throw IllegalArgumentException(
+                    "'ref' cannot be combined with " +
+                        "other version constraints"
+                )
+            }
+
+            val version =
+                versions[ref]
+
+            if (version == null) {
+                Log.w(
+                    TAG,
+                    "Version reference '$ref' does not exist"
+                )
+            }
+
+            return CatalogVersionSpec.Reference(
+                alias = ref,
+                constraint = version?.constraint,
+            )
+        }
+
+        return CatalogVersionSpec.Constraint(
+            constraint =
+                parseVersionConstraint(versionMap)
+        )
+    }
+
+    private fun parseBundles(
+        root: Map<*, *>,
+        accessors: VersionCatalogAccessorSet,
+    ): Map<String, CatalogBundle> {
+        val table =
+            root["bundles"] as? Map<*, *>
+
+        if (table == null) {
+            Log.i(
+                TAG,
+                "No [bundles] table found"
+            )
+
+            return emptyMap()
+        }
+
+        Log.i(
+            TAG,
+            "Parsing [bundles]: ${table.size} entries"
+        )
+
+        val result =
+            LinkedHashMap<String, CatalogBundle>()
+
+        for ((key, value) in table) {
+            val alias =
+                key as? String
+                    ?: continue
+
+            Log.d(
+                TAG,
+                "Parsing bundle '$alias': " +
+                    "type=${value?.javaClass?.name}, " +
+                    "value=$value"
+            )
+
+            try {
+                val libraries =
+                    value as? List<*>
+                        ?: throw IllegalArgumentException(
+                            "Expected List but got " +
+                                "${value?.javaClass?.name}"
+                        )
+
+                val libraryAliases =
+                    libraries.map {
+                        it as? String
+                            ?: throw IllegalArgumentException(
+                                "Bundle contains non-string " +
+                                    "library alias"
+                            )
+                    }
+
+                result[alias] =
+                    CatalogBundle(
+                        alias = alias,
+                        libraries = libraryAliases,
+                        accessor =
+                            accessors.bundles.register(alias),
+                    )
+
+                Log.i(
+                    TAG,
+                    "Bundle '$alias' parsed successfully"
+                )
+            } catch (e: Exception) {
+                Log.e(
+                    TAG,
+                    "Failed to parse bundle '$alias'",
+                    e,
+                )
+            }
+        }
+
+        return result
+    }
+}

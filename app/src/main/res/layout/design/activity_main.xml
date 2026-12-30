@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dev.mutwakil.androidide.layouteditor.editor.palette.layouts.LinearLayoutDesign
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:orientation="vertical"
+	android:padding="16dp">
+
+	<dev.mutwakil.androidide.layouteditor.editor.palette.text.TextViewDesign
+		android:id="@+id/title"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:text="Version Catalog Parser"
+		android:textSize="22sp"
+		android:textStyle="bold" />
+
+	<dev.mutwakil.androidide.layouteditor.editor.palette.text.TextViewDesign
+		android:id="@+id/output"
+		android:layout_width="match_parent"
+		android:layout_height="0dp"
+		android:layout_weight="1"
+		android:fontFamily="monospace"
+		android:text="Ready"
+		android:textIsSelectable="true"
+		android:textSize="14sp" />
+
+	<dev.mutwakil.androidide.layouteditor.editor.palette.layouts.LinearLayoutDesign
+		android:id="@+id/linearlayout"
+		android:layout_height="wrap_content"
+		android:layout_width="match_parent"
+		android:orientation="horizontal"
+		android:padding="8dp"
+		android:gravity="center">
+
+		<dev.mutwakil.androidide.layouteditor.editor.palette.buttons.ButtonDesign
+			android:id="@+id/button"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="Reparse" />
+
+	</dev.mutwakil.androidide.layouteditor.editor.palette.layouts.LinearLayoutDesign>
+
+</dev.mutwakil.androidide.layouteditor.editor.palette.layouts.LinearLayoutDesign>
